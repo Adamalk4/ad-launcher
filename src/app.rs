@@ -1152,7 +1152,16 @@ impl MainWindow {
 
     fn on_save_settings_clicked(&self) {
         let mut state = self.state.borrow_mut();
-        state.core.settings.ram_mb = self.settings_view.ram_scale.value() as u32;
+        let ram_mb = self.settings_view.ram_scale.value() as u32;
+        state.core.settings.ram_mb = ram_mb;
+
+        // The launcher builds `-Xmx` from `Instance::ram_mb`, so the global
+        // memory slider has to be pushed into the stored instances as well.
+        // Otherwise saving it would not change anything for instances that were
+        // created earlier, and the Home view would keep showing the old value.
+        if let Err(e) = state.core.instance_manager.update_ram_allocation(ram_mb) {
+            log::warn!("Failed to sync RAM allocation to instances: {}", e);
+        }
 
         let j_text = self.settings_view.java_entry.text().to_string();
         state.core.settings.java_path = if j_text.trim().is_empty() {

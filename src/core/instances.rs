@@ -173,9 +173,76 @@ impl InstanceManager {
         Ok(())
     }
 
+    /// Applies a new RAM allocation to every stored instance and returns the
+    /// number of updated rows.
+    ///
+    /// The settings screen exposes a single global memory slider, while the
+    /// launcher reads `Instance::ram_mb` when it builds the `-Xmx` flag. Without
+    /// this sync, changing the slider only affected instances created later.
+    pub fn update_ram_allocation(&self, ram_mb: u32) -> rusqlite::Result<usize> {
+        self.conn
+            .execute("UPDATE instances SET ram_mb = ?1", params![ram_mb])
+    }
+
     pub fn delete_instance(&self, id: &str) -> rusqlite::Result<()> {
         self.conn
             .execute("DELETE FROM instances WHERE id = ?1", params![id])?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn in_memory_manager() -> InstanceManager {
+        let conn = Connection::open_in_memory().expect("in-memory database");
+        let manager = InstanceManager { conn };
+        manager.init_db().expect("instances schema");
+        manager
+    }
+
+    fn sample_instance(id: &str, ram_mb: u32) -> Instance {
+        Instance {
+            id: id.to_string(),
+            name: format!("Instance {}", id),
+            mc_version: "1.20.1".to_string(),
+            loader: "fabric".to_string(),
+            loader_version: "0.15.11".to_string(),
+            ram_mb,
+            game_dir: PathBuf::from("/tmp/.minecraft"),
+            java_path: None,
+            created_at: "2026-01-01T00:00:00Z".to_string(),
+            last_played_at: None,
+        }
+    }
+
+    #[test]
+    fn test_update_ram_allocation_syncs_existing_instances() {
+        let manager = in_memory_manager();
+        manager
+            .create_instance(&sample_instance("first", 2048))
+            .expect("insert first instance");
+        manager
+            .create_instance(&sample_instance("second", 4096))
+            .expect("insert second instance");
+
+        let updated = manager
+            .update_ram_allocation(3072)
+            .expect("ram allocation update");
+        assert_eq!(updated, 2);
+
+        for instance in manager.list_instances().expect("list instances") {
+            assert_eq!(instance.ram_mb, 3072);
+        }
+    }
+
+    #[test]
+    fn test_update_ram_allocation_without_instances() {
+        let manager = in_memory_manager();
+        let updated = manager
+            .update_ram_allocation(3072)
+            .expect("ram allocation update");
+        assert_eq!(updated, 0);
     }
 }
