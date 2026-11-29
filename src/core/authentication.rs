@@ -15,7 +15,11 @@ pub struct AccountProfile {
     pub uuid: String,
     pub is_microsoft: bool,
     pub skin_url: Option<String>,
-    #[serde(skip_serializing)]
+    // The Minecraft access token must survive a launcher restart, otherwise the
+    // profile can never be reloaded (see `load_active_account`). The auth file is
+    // written with 0600 permissions, and diagnostics use a separate sanitized
+    // report, so the token is not exposed anywhere else.
+    #[serde(default)]
     pub access_token: String,
     pub refresh_token: Option<String>,
 }
@@ -74,8 +78,23 @@ impl AuthManager {
     pub fn load_active_account(&self) -> Option<AccountProfile> {
         if self.auth_file.exists() {
             if let Ok(content) = fs::read_to_string(&self.auth_file) {
-                if let Ok(profile) = serde_json::from_str::<AccountProfile>(&content) {
-                    return Some(profile);
+                match serde_json::from_str::<AccountProfile>(&content) {
+                    Ok(profile) => {
+                        // Profiles written by older builds have no persisted access
+                        // token. They must not be used for an online launch, so the
+                        // player is asked to sign in again instead.
+                        if profile.is_microsoft && profile.access_token.trim().is_empty() {
+                            log::warn!(
+                                "Stored Microsoft profile for '{}' has no access token; re-authentication required",
+                                profile.username
+                            );
+                            return None;
+                        }
+                        return Some(profile);
+                    }
+                    Err(e) => {
+                        log::warn!("Failed to parse stored account profile: {}", e);
+                    }
                 }
             }
         }
