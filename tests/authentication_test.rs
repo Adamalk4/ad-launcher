@@ -52,3 +52,13 @@ fn test_offline_profile_is_stable_for_same_username() {
     assert_ne!(a.uuid, c.uuid);
     assert_eq!(a.access_token, "offline_token");
 }
+
+#[test]
+fn test_offline_uuid_matches_vanilla() {
+    // Vanilla derives the offline UUID as MD5 nameUUIDFromBytes over
+    // "OfflinePlayer:Steve"; any other derivation breaks playerdata
+    // compatibility with vanilla/offline-mode servers.
+    let manager = ad_launcher::core::authentication::AuthManager::new();
+    let profile = manager.create_offline_profile("Steve");
+    assert_eq!(profile.uuid, "5627dd98e6be3c21b8a8e92344183641");
+}
