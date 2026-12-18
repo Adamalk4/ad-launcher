@@ -216,10 +216,7 @@ mod tests {
     fn upsert_replaces_existing_key_in_middle() {
         let mut content = "renderDistance:12\nmaxFps:60\nenableVsync:true\n".to_string();
         FpsBooster::upsert_option(&mut content, "maxFps", "260");
-        assert_eq!(
-            content,
-            "renderDistance:12\nmaxFps:260\nenableVsync:true\n"
-        );
+        assert_eq!(content, "renderDistance:12\nmaxFps:260\nenableVsync:true\n");
     }
 
     #[test]

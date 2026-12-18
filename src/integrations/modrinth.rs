@@ -59,7 +59,10 @@ pub fn safe_mod_filename(filename: &str) -> Result<&str, String> {
             .map(|n| n.to_string_lossy() != name)
             .unwrap_or(true)
     {
-        return Err(format!("Unsafe mod file name received from server: {}", filename));
+        return Err(format!(
+            "Unsafe mod file name received from server: {}",
+            filename
+        ));
     }
     Ok(name)
 }
@@ -188,8 +191,7 @@ impl ModrinthClient {
         // Write to a temporary file first so an interrupted write cannot
         // leave a corrupt jar in the mods directory.
         let tmp_path = dest_dir.join(format!(".{}.download", filename));
-        std::fs::write(&tmp_path, &bytes)
-            .map_err(|e| format!("Failed to write mod jar: {}", e))?;
+        std::fs::write(&tmp_path, &bytes).map_err(|e| format!("Failed to write mod jar: {}", e))?;
         std::fs::rename(&tmp_path, &dest_path)
             .map_err(|e| format!("Failed to save mod jar: {}", e))?;
 
@@ -203,7 +205,10 @@ mod tests {
 
     #[test]
     fn safe_mod_filename_accepts_plain_names() {
-        assert_eq!(safe_mod_filename("sodium-0.5.8.jar").unwrap(), "sodium-0.5.8.jar");
+        assert_eq!(
+            safe_mod_filename("sodium-0.5.8.jar").unwrap(),
+            "sodium-0.5.8.jar"
+        );
     }
 
     #[test]

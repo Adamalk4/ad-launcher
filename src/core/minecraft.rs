@@ -52,8 +52,7 @@ impl MinecraftEngine {
             .as_ref()
             .map(|req| req.major_version)
             .unwrap_or_else(|| Self::required_java_major_for(version_id));
-        let java_runtime =
-            self.resolve_java_runtime(instance, settings, required_java_major)?;
+        let java_runtime = self.resolve_java_runtime(instance, settings, required_java_major)?;
         let _ = event_tx.send(ProcessEvent::LogLine(format!(
             "[NUX] Using Java {} ({}) at {}",
             java_runtime.version_string,
@@ -262,10 +261,7 @@ impl MinecraftEngine {
 
     /// Picks the smallest compatible major version, preferring 64-bit, so a
     /// 1.21 instance gets Java 21 instead of Java 17 or an untested newer JDK.
-    fn select_java_runtime(
-        runtimes: &[JavaRuntime],
-        required_major: u32,
-    ) -> Option<JavaRuntime> {
+    fn select_java_runtime(runtimes: &[JavaRuntime], required_major: u32) -> Option<JavaRuntime> {
         runtimes
             .iter()
             .filter(|rt| Self::is_java_compatible(rt.major_version, required_major))
@@ -414,10 +410,8 @@ mod tests {
 
     #[test]
     fn find_existing_fabric_version_ignores_other_versions() {
-        let base = std::env::temp_dir().join(format!(
-            "ad-launcher-fabric-test-{}",
-            std::process::id()
-        ));
+        let base =
+            std::env::temp_dir().join(format!("ad-launcher-fabric-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         let other = base.join("versions").join("fabric-loader-0.16.0-1.21");
         std::fs::create_dir_all(&other).unwrap();

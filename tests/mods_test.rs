@@ -36,10 +36,8 @@ fn mod_info(path: std::path::PathBuf, enabled: bool) -> ModInfo {
 
 #[test]
 fn toggle_mod_refuses_to_overwrite_existing_copy() {
-    let game_dir = std::env::temp_dir().join(format!(
-        "ad-launcher-mods-test-{}",
-        std::process::id()
-    ));
+    let game_dir =
+        std::env::temp_dir().join(format!("ad-launcher-mods-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&game_dir);
     let mods_dir = game_dir.join("mods");
     std::fs::create_dir_all(&mods_dir).unwrap();

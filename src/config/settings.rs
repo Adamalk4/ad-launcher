@@ -72,8 +72,7 @@ impl LauncherSettings {
             match fs::read_to_string(path)
                 .map_err(|e| e.to_string())
                 .and_then(|content| {
-                    serde_json::from_str::<LauncherSettings>(&content)
-                        .map_err(|e| e.to_string())
+                    serde_json::from_str::<LauncherSettings>(&content).map_err(|e| e.to_string())
                 }) {
                 Ok(settings) => return settings,
                 Err(e) => {

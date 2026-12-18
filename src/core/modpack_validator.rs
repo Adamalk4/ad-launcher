@@ -74,8 +74,8 @@ impl ModpackValidator {
         if loader.to_lowercase() == "fabric" && enabled_total > 0 {
             // The mod id is "fabric-api" while its display name is
             // "Fabric API"; check both instead of the raw display name.
-            let has_fabric_api = known_ids.contains("fabric-api")
-                || known_names.contains("fabricapi");
+            let has_fabric_api =
+                known_ids.contains("fabric-api") || known_names.contains("fabricapi");
             if !has_fabric_api {
                 issues.push(ModValidationIssue {
                     level: IssueSeverity::Warning,

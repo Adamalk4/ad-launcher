@@ -21,7 +21,10 @@ fn partial_settings_file_keeps_provided_values() {
     assert_eq!(settings.ram_mb, 4096);
     assert_eq!(settings.selected_instance, "inst-1");
     // Missing fields fall back to defaults instead of discarding the file.
-    assert_eq!(settings.window_width, LauncherSettings::default().window_width);
+    assert_eq!(
+        settings.window_width,
+        LauncherSettings::default().window_width
+    );
 
     let _ = std::fs::remove_dir_all(path.parent().unwrap());
 }
