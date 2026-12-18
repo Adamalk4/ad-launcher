@@ -11,7 +11,7 @@ use crate::core::shaders::ShaderManager;
 use crate::core::storage::StorageIntelligence;
 use crate::integrations::curseforge::CurseForgeClient;
 use crate::integrations::fabric::FabricClient;
-use crate::integrations::modrinth::ModrinthClient;
+use crate::integrations::modrinth::{safe_mod_filename, ModrinthClient};
 use crate::ui::mods::UnifiedModItem;
 use crate::ui::*;
 use crate::utils::system::{detect_system_specs, SystemSpecs};
@@ -1300,7 +1300,7 @@ impl MainWindow {
             if item.source == "CurseForge" {
                 if let Ok(mod_id) = item.id.parse::<u32>() {
                     let cf = CurseForgeClient::new(None);
-                    match cf.get_mod_download(mod_id).await {
+                    match cf.get_mod_download(mod_id, &version, &loader).await {
                         Ok((url, filename)) => {
                             let client = reqwest::Client::builder()
                                 .user_agent("AD-Launcher-Linux/1.0.0")
@@ -1310,6 +1310,16 @@ impl MainWindow {
                                 Ok(resp) if resp.status().is_success() => {
                                     match resp.bytes().await {
                                         Ok(bytes) => {
+                                            let filename = match safe_mod_filename(&filename) {
+                                                Ok(name) => name.to_string(),
+                                                Err(e) => {
+                                                    win.home_view.append_log(&format!(
+                                                        "[MODS] {}",
+                                                        e
+                                                    ));
+                                                    return;
+                                                }
+                                            };
                                             let dest_path = mods_dir.join(&filename);
                                             if let Err(e) = std::fs::write(&dest_path, bytes) {
                                                 win.home_view.append_log(&format!(
@@ -1502,8 +1512,10 @@ impl MainWindow {
                 v_id
             ));
             if let Err(e) = downloader.download_libraries(&pkg, None).await {
-                win.home_view
-                    .append_log(&format!("[DOWNLOAD NOTICE] Libraries synced: {}", e));
+                win.downloads_view
+                    .set_progress(0.0, &format!("Library download error: {}", e));
+                win.home_view.append_log(&format!("[DOWNLOAD ERROR] {}", e));
+                return;
             }
 
             // 4. Download Assets
@@ -1511,7 +1523,12 @@ impl MainWindow {
                 .set_progress(0.85, &format!("Checking asset index for {}...", v_id));
             win.home_view
                 .append_log(&format!("[DOWNLOAD] Checking asset index for {}...", v_id));
-            let _ = downloader.download_assets(&pkg, None).await;
+            if let Err(e) = downloader.download_assets(&pkg, None).await {
+                win.downloads_view
+                    .set_progress(0.0, &format!("Asset download error: {}", e));
+                win.home_view.append_log(&format!("[DOWNLOAD ERROR] {}", e));
+                return;
+            }
 
             // 5. Create or select Instance in Database
             let new_inst_id = format!("inst-{}", v_id.replace('.', "-"));

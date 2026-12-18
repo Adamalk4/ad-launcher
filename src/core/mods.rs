@@ -93,6 +93,17 @@ impl ModManager {
             }
         };
 
+        if new_path.exists() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::AlreadyExists,
+                format!(
+                    "Cannot toggle {}: {} already exists. Remove one of the copies first.",
+                    current_path.display(),
+                    new_path.display()
+                ),
+            ));
+        }
+
         fs::rename(current_path, &new_path)?;
         Ok(new_path)
     }

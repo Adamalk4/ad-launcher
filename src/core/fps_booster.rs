@@ -84,9 +84,11 @@ impl FpsBooster {
             .join("sodium-options.json");
         let iris_path = self.minecraft_dir.join("config").join("iris.properties");
 
-        // 1. Update options.txt
+        // 1. Update options.txt. If the existing file cannot be read, fail
+        // instead of overwriting the player's settings with a few keys.
         let mut options_content = if options_path.exists() {
-            fs::read_to_string(&options_path).unwrap_or_default()
+            fs::read_to_string(&options_path)
+                .map_err(|e| format!("Failed to read existing options.txt: {}", e))?
         } else {
             String::new()
         };
@@ -149,7 +151,8 @@ impl FpsBooster {
   }}
 }}"#
         );
-        let _ = fs::write(&sodium_path, sodium_json);
+        fs::write(&sodium_path, sodium_json)
+            .map_err(|e| format!("Failed to update sodium-options.json: {}", e))?;
 
         // 3. Update Iris shaders configuration
         let enable_shader = mode == FpsOptimizationMode::AdamShaderSmooth;
@@ -168,7 +171,8 @@ impl FpsBooster {
             },
             enable_shader
         );
-        let _ = fs::write(&iris_path, shader_content);
+        fs::write(&iris_path, shader_content)
+            .map_err(|e| format!("Failed to update iris.properties: {}", e))?;
 
         Ok(format!(
             "Applied {}! (RAM: {} MB, Render: {} Chunks, Target: {} FPS)",
@@ -179,16 +183,60 @@ impl FpsBooster {
         ))
     }
 
+    /// Sets `key:value` in options.txt content, matching whole lines only.
+    /// Handles a matching last line without a trailing newline and appends
+    /// missing keys on their own line.
     fn upsert_option(content: &mut String, key: &str, value: &str) {
         let prefix = format!("{}:", key);
         let new_line = format!("{}{}\n", prefix, value);
 
-        if let Some(pos) = content.find(&prefix) {
-            if let Some(end) = content[pos..].find('\n') {
-                content.replace_range(pos..pos + end + 1, &new_line);
+        let mut found = false;
+        let mut updated = String::with_capacity(content.len() + new_line.len());
+        for line in content.lines() {
+            if line.starts_with(&prefix) {
+                updated.push_str(&new_line);
+                found = true;
+            } else {
+                updated.push_str(line);
+                updated.push('\n');
             }
-        } else {
-            content.push_str(&new_line);
         }
+        if !found {
+            updated.push_str(&new_line);
+        }
+        *content = updated;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn upsert_replaces_existing_key_in_middle() {
+        let mut content = "renderDistance:12\nmaxFps:60\nenableVsync:true\n".to_string();
+        FpsBooster::upsert_option(&mut content, "maxFps", "260");
+        assert_eq!(content, "renderDistance:12\nmaxFps:260\nenableVsync:true\n");
+    }
+
+    #[test]
+    fn upsert_replaces_last_line_without_newline() {
+        let mut content = "renderDistance:12\nmaxFps:60".to_string();
+        FpsBooster::upsert_option(&mut content, "maxFps", "260");
+        assert_eq!(content, "renderDistance:12\nmaxFps:260\n");
+    }
+
+    #[test]
+    fn upsert_appends_missing_key_on_own_line() {
+        let mut content = "renderDistance:12".to_string();
+        FpsBooster::upsert_option(&mut content, "maxFps", "260");
+        assert_eq!(content, "renderDistance:12\nmaxFps:260\n");
+    }
+
+    #[test]
+    fn upsert_does_not_match_key_inside_other_lines() {
+        let mut content = "note:maxFps:60\nmaxFpsExtra:1\n".to_string();
+        FpsBooster::upsert_option(&mut content, "maxFps", "260");
+        assert_eq!(content, "note:maxFps:60\nmaxFpsExtra:1\nmaxFps:260\n");
     }
 }
