@@ -2,9 +2,10 @@ use crate::config::presets::OptimizationPreset;
 use crate::utils::fs::{default_minecraft_dir, ensure_dir, launcher_config_dir};
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct LauncherSettings {
     pub minecraft_dir: PathBuf,
     pub java_path: Option<PathBuf>,
@@ -63,23 +64,56 @@ impl LauncherSettings {
     }
 
     pub fn load() -> Self {
-        let path = Self::config_path();
+        Self::load_from_path(&Self::config_path())
+    }
+
+    pub fn load_from_path(path: &Path) -> Self {
         if path.exists() {
-            if let Ok(content) = fs::read_to_string(&path) {
-                if let Ok(settings) = serde_json::from_str::<LauncherSettings>(&content) {
-                    return settings;
+            match fs::read_to_string(path)
+                .map_err(|e| e.to_string())
+                .and_then(|content| {
+                    serde_json::from_str::<LauncherSettings>(&content)
+                        .map_err(|e| e.to_string())
+                }) {
+                Ok(settings) => return settings,
+                Err(e) => {
+                    // Never silently destroy a settings file we cannot parse:
+                    // keep it as a backup before writing defaults.
+                    log::warn!("Failed to load settings from {}: {}", path.display(), e);
+                    let backup = Self::backup_path(path);
+                    if let Err(rename_err) = fs::rename(path, &backup) {
+                        log::warn!(
+                            "Could not back up unreadable settings to {}: {}",
+                            backup.display(),
+                            rename_err
+                        );
+                        return Self::default();
+                    }
                 }
             }
         }
         let default_settings = Self::default();
-        let _ = default_settings.save();
+        let _ = default_settings.save_to_path(path);
         default_settings
     }
 
+    fn backup_path(path: &Path) -> PathBuf {
+        let file_name = path
+            .file_name()
+            .map(|name| name.to_string_lossy().to_string())
+            .unwrap_or_else(|| "settings.json".to_string());
+        path.with_file_name(format!("{}.bak", file_name))
+    }
+
     pub fn save(&self) -> std::io::Result<()> {
-        let path = Self::config_path();
+        self.save_to_path(&Self::config_path())
+    }
+
+    fn save_to_path(&self, path: &Path) -> std::io::Result<()> {
         if let Some(parent) = path.parent() {
-            ensure_dir(parent)?;
+            if !parent.as_os_str().is_empty() {
+                ensure_dir(parent)?;
+            }
         }
         let json = serde_json::to_string_pretty(self)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
