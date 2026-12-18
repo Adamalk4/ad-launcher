@@ -75,3 +75,51 @@ fn test_instance_importer_scan_safe() {
     let discovered = InstanceImporter::scan_for_importable_instances();
     let _ = discovered.len();
 }
+
+fn validator_mod(id: &str, name: &str, enabled: bool) -> ModInfo {
+    ModInfo {
+        path: std::path::PathBuf::from(format!("/mods/{}.jar", id)),
+        id: id.to_string(),
+        name: name.to_string(),
+        version: "1.0.0".to_string(),
+        description: String::new(),
+        authors: Vec::new(),
+        file_name: format!("{}.jar", id),
+        enabled,
+        is_performance_mod: false,
+    }
+}
+
+#[test]
+fn test_modpack_validator_recognizes_fabric_api() {
+    let mods = vec![
+        validator_mod("fabric-api", "Fabric API", true),
+        validator_mod("sodium", "Sodium", true),
+    ];
+    let report = ModpackValidator::validate_mods(&mods, "1.20.1", "fabric");
+    assert!(
+        !report
+            .issues
+            .iter()
+            .any(|i| i.title.contains("Missing Fabric API")),
+        "Fabric API present but validator still warned: {:?}",
+        report.issues
+    );
+}
+
+#[test]
+fn test_modpack_validator_ignores_disabled_mods() {
+    // A disabled duplicate is not a conflict, and a disabled Fabric API
+    // does not satisfy the dependency.
+    let mods = vec![
+        validator_mod("sodium", "Sodium", true),
+        validator_mod("sodium", "Sodium", false),
+        validator_mod("fabric-api", "Fabric API", false),
+    ];
+    let report = ModpackValidator::validate_mods(&mods, "1.20.1", "fabric");
+    assert!(report.is_valid);
+    assert!(report
+        .issues
+        .iter()
+        .any(|i| i.title.contains("Missing Fabric API")));
+}

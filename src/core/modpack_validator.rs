@@ -32,13 +32,23 @@ impl ModpackValidator {
         let mut recommendations = Vec::new();
 
         let total = mods.len();
+        // Disabled jars do not load, so they must not count as duplicates
+        // or as satisfying a dependency.
+        let enabled_mods: Vec<&ModInfo> = mods.iter().filter(|m| m.enabled).collect();
+        let enabled_total = enabled_mods.len();
         let mut name_map: HashMap<String, Vec<&ModInfo>> = HashMap::new();
-        let mut known_mods = HashSet::new();
+        let mut known_ids = HashSet::new();
+        let mut known_names = HashSet::new();
 
-        for m in mods {
-            let key = m.name.to_lowercase().replace(['-', '_', ' '], "");
-            name_map.entry(key.clone()).or_default().push(m);
-            known_mods.insert(m.name.to_lowercase());
+        for m in &enabled_mods {
+            let key = if m.id.trim().is_empty() {
+                m.name.to_lowercase().replace(['-', '_', ' '], "")
+            } else {
+                m.id.to_lowercase()
+            };
+            name_map.entry(key).or_default().push(m);
+            known_ids.insert(m.id.to_lowercase());
+            known_names.insert(m.name.to_lowercase().replace(['-', '_', ' '], ""));
         }
 
         // 1. Check for duplicate versions of same mod
@@ -61,10 +71,11 @@ impl ModpackValidator {
         }
 
         // 2. Check for Essential Fabric Dependencies
-        if loader.to_lowercase() == "fabric" && total > 0 {
-            let has_fabric_api = known_mods
-                .iter()
-                .any(|m| m.contains("fabricapi") || m.contains("fabric-api"));
+        if loader.to_lowercase() == "fabric" && enabled_total > 0 {
+            // The mod id is "fabric-api" while its display name is
+            // "Fabric API"; check both instead of the raw display name.
+            let has_fabric_api = known_ids.contains("fabric-api")
+                || known_names.contains("fabricapi");
             if !has_fabric_api {
                 issues.push(ModValidationIssue {
                     level: IssueSeverity::Warning,
@@ -76,14 +87,14 @@ impl ModpackValidator {
         }
 
         // 3. Check for Potato Optimization Synergy (Intel HD 620 target)
-        let has_sodium = known_mods
-            .iter()
-            .any(|m| m.contains("sodium") || m.contains("embeddium"));
-        let has_iris = known_mods
-            .iter()
-            .any(|m| m.contains("iris") || m.contains("oculus"));
-        let has_lithium = known_mods.iter().any(|m| m.contains("lithium"));
-        let has_ferrite = known_mods.iter().any(|m| m.contains("ferritecore"));
+        let has_mod = |ids: &[&str]| {
+            ids.iter()
+                .any(|id| known_ids.contains(*id) || known_names.contains(*id))
+        };
+        let has_sodium = has_mod(&["sodium", "embeddium"]);
+        let has_iris = has_mod(&["iris", "oculus"]);
+        let has_lithium = has_mod(&["lithium"]);
+        let has_ferrite = has_mod(&["ferritecore"]);
 
         if !has_sodium && mc_version.starts_with("1.2") {
             recommendations.push(
@@ -98,11 +109,11 @@ impl ModpackValidator {
                     .to_string(),
             });
         }
-        if !has_lithium && total > 5 {
+        if !has_lithium && enabled_total > 5 {
             recommendations
                 .push("Add Lithium for server physics & tick loop optimization.".to_string());
         }
-        if !has_ferrite && total > 15 {
+        if !has_ferrite && enabled_total > 15 {
             recommendations
                 .push("Add FerriteCore to reduce memory allocation footprint by ~40%.".to_string());
         }
