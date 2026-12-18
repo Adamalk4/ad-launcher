@@ -132,14 +132,23 @@ impl MinecraftEngine {
             // Also check alternate Fabric profiles in versions/
             let alt_fabric = self.find_existing_fabric_version(version_id);
 
-            if let Some(fabric_path) = alt_fabric.or_else(|| {
+            let fabric_path = alt_fabric.or_else(|| {
                 if fabric_profile_path.exists() {
                     Some(fabric_profile_path)
                 } else {
                     None
                 }
-            }) {
-                self.merge_fabric_profile(&fabric_path, &mut classpath, &mut jvm_args)?;
+            });
+            match fabric_path {
+                Some(fabric_path) => {
+                    self.merge_fabric_profile(&fabric_path, &mut classpath, &mut jvm_args)?;
+                }
+                None => {
+                    return Err(format!(
+                        "Fabric loader profile for Minecraft {} was not found. Install Fabric for this version first, or switch the instance loader to vanilla.",
+                        instance.mc_version
+                    ));
+                }
             }
 
             // Fabric knot main class
@@ -254,24 +263,27 @@ impl MinecraftEngine {
     fn find_existing_fabric_version(&self, mc_version: &str) -> Option<PathBuf> {
         let versions_dir = self.minecraft_dir.join("versions");
         if let Ok(entries) = std::fs::read_dir(versions_dir) {
-            let mut candidates = Vec::new();
             for entry in entries.flatten() {
                 let name = entry.file_name().to_string_lossy().to_string();
-                if name.contains("Fabric") || name.contains("fabric-loader") {
+                if Self::is_fabric_profile_for(&name, mc_version) {
                     let json_path = entry.path().join(format!("{}.json", name));
                     if json_path.exists() {
-                        if name.contains(mc_version) {
-                            return Some(json_path);
-                        }
-                        candidates.push(json_path);
+                        return Some(json_path);
                     }
                 }
             }
-            if let Some(first) = candidates.into_iter().next() {
-                return Some(first);
-            }
         }
+        // Never fall back to a Fabric profile built for a different
+        // Minecraft version: its loader jars do not match this instance.
         None
+    }
+
+    /// A Fabric profile directory matches only when it is a Fabric profile
+    /// and one of its `-`-separated name components is exactly the requested
+    /// Minecraft version (so `1.20.10` does not match `1.20.1`).
+    fn is_fabric_profile_for(profile_name: &str, mc_version: &str) -> bool {
+        let lower = profile_name.to_lowercase();
+        lower.contains("fabric") && lower.split('-').any(|part| part == mc_version)
     }
 
     fn merge_fabric_profile(
@@ -329,5 +341,50 @@ impl MinecraftEngine {
         }
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fabric_profile_must_match_mc_version() {
+        assert!(MinecraftEngine::is_fabric_profile_for(
+            "fabric-loader-0.15.11-1.20.1",
+            "1.20.1"
+        ));
+        assert!(MinecraftEngine::is_fabric_profile_for(
+            "fabric-loader-1.20.1",
+            "1.20.1"
+        ));
+        assert!(!MinecraftEngine::is_fabric_profile_for(
+            "fabric-loader-0.15.11-1.21",
+            "1.20.1"
+        ));
+        // Prefix versions must not match by substring.
+        assert!(!MinecraftEngine::is_fabric_profile_for(
+            "fabric-loader-0.15.11-1.20.10",
+            "1.20.1"
+        ));
+        assert!(!MinecraftEngine::is_fabric_profile_for("1.20.1", "1.20.1"));
+    }
+
+    #[test]
+    fn find_existing_fabric_version_ignores_other_versions() {
+        let base = std::env::temp_dir().join(format!(
+            "ad-launcher-fabric-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+        let other = base.join("versions").join("fabric-loader-0.16.0-1.21");
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(other.join("fabric-loader-0.16.0-1.21.json"), "{}").unwrap();
+
+        let engine = MinecraftEngine::new(&base);
+        assert!(engine.find_existing_fabric_version("1.20.1").is_none());
+        assert!(engine.find_existing_fabric_version("1.21").is_some());
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }
