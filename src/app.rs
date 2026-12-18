@@ -1502,8 +1502,10 @@ impl MainWindow {
                 v_id
             ));
             if let Err(e) = downloader.download_libraries(&pkg, None).await {
-                win.home_view
-                    .append_log(&format!("[DOWNLOAD NOTICE] Libraries synced: {}", e));
+                win.downloads_view
+                    .set_progress(0.0, &format!("Library download error: {}", e));
+                win.home_view.append_log(&format!("[DOWNLOAD ERROR] {}", e));
+                return;
             }
 
             // 4. Download Assets
@@ -1511,7 +1513,12 @@ impl MainWindow {
                 .set_progress(0.85, &format!("Checking asset index for {}...", v_id));
             win.home_view
                 .append_log(&format!("[DOWNLOAD] Checking asset index for {}...", v_id));
-            let _ = downloader.download_assets(&pkg, None).await;
+            if let Err(e) = downloader.download_assets(&pkg, None).await {
+                win.downloads_view
+                    .set_progress(0.0, &format!("Asset download error: {}", e));
+                win.home_view.append_log(&format!("[DOWNLOAD ERROR] {}", e));
+                return;
+            }
 
             // 5. Create or select Instance in Database
             let new_inst_id = format!("inst-{}", v_id.replace('.', "-"));
