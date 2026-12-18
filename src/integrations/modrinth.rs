@@ -1,3 +1,4 @@
+use crate::utils::crypto::bytes_sha1;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -40,6 +41,27 @@ pub struct ModrinthFile {
 pub struct ModrinthHashes {
     pub sha1: String,
     pub sha512: Option<String>,
+}
+
+/// Validates a file name received from a remote API before it is joined onto
+/// a local directory. Only a plain file name is accepted: anything containing
+/// path separators or parent-directory components is rejected so a hostile
+/// or malformed API response cannot write outside the mods directory.
+pub fn safe_mod_filename(filename: &str) -> Result<&str, String> {
+    let name = filename.trim();
+    if name.is_empty()
+        || name == "."
+        || name == ".."
+        || name.contains('/')
+        || name.contains('\\')
+        || Path::new(name)
+            .file_name()
+            .map(|n| n.to_string_lossy() != name)
+            .unwrap_or(true)
+    {
+        return Err(format!("Unsafe mod file name received from server: {}", filename));
+    }
+    Ok(name)
 }
 
 pub struct ModrinthClient {
@@ -141,7 +163,8 @@ impl ModrinthClient {
             .or_else(|| version.files.first())
             .ok_or_else(|| "No files found in mod version".to_string())?;
 
-        let dest_path = dest_dir.join(&file.filename);
+        let filename = safe_mod_filename(&file.filename)?;
+        let dest_path = dest_dir.join(filename);
         let resp = self
             .client
             .get(&file.url)
@@ -154,8 +177,42 @@ impl ModrinthClient {
         }
 
         let bytes = resp.bytes().await.map_err(|e| e.to_string())?;
-        std::fs::write(&dest_path, bytes).map_err(|e| format!("Failed to write mod jar: {}", e))?;
+
+        if !bytes_sha1(&bytes).eq_ignore_ascii_case(&file.hashes.sha1) {
+            return Err(format!(
+                "Checksum mismatch for {}: downloaded file does not match the SHA-1 published by Modrinth",
+                filename
+            ));
+        }
+
+        // Write to a temporary file first so an interrupted write cannot
+        // leave a corrupt jar in the mods directory.
+        let tmp_path = dest_dir.join(format!(".{}.download", filename));
+        std::fs::write(&tmp_path, &bytes)
+            .map_err(|e| format!("Failed to write mod jar: {}", e))?;
+        std::fs::rename(&tmp_path, &dest_path)
+            .map_err(|e| format!("Failed to save mod jar: {}", e))?;
 
         Ok(dest_path)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn safe_mod_filename_accepts_plain_names() {
+        assert_eq!(safe_mod_filename("sodium-0.5.8.jar").unwrap(), "sodium-0.5.8.jar");
+    }
+
+    #[test]
+    fn safe_mod_filename_rejects_path_traversal() {
+        assert!(safe_mod_filename("../../evil.jar").is_err());
+        assert!(safe_mod_filename("subdir/evil.jar").is_err());
+        assert!(safe_mod_filename("..\\evil.jar").is_err());
+        assert!(safe_mod_filename("..").is_err());
+        assert!(safe_mod_filename("").is_err());
+        assert!(safe_mod_filename("/tmp/evil.jar").is_err());
     }
 }

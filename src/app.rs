@@ -11,7 +11,7 @@ use crate::core::shaders::ShaderManager;
 use crate::core::storage::StorageIntelligence;
 use crate::integrations::curseforge::CurseForgeClient;
 use crate::integrations::fabric::FabricClient;
-use crate::integrations::modrinth::ModrinthClient;
+use crate::integrations::modrinth::{safe_mod_filename, ModrinthClient};
 use crate::ui::mods::UnifiedModItem;
 use crate::ui::*;
 use crate::utils::system::{detect_system_specs, SystemSpecs};
@@ -1310,6 +1310,16 @@ impl MainWindow {
                                 Ok(resp) if resp.status().is_success() => {
                                     match resp.bytes().await {
                                         Ok(bytes) => {
+                                            let filename = match safe_mod_filename(&filename) {
+                                                Ok(name) => name.to_string(),
+                                                Err(e) => {
+                                                    win.home_view.append_log(&format!(
+                                                        "[MODS] {}",
+                                                        e
+                                                    ));
+                                                    return;
+                                                }
+                                            };
                                             let dest_path = mods_dir.join(&filename);
                                             if let Err(e) = std::fs::write(&dest_path, bytes) {
                                                 win.home_view.append_log(&format!(
