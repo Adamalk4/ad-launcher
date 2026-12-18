@@ -27,20 +27,7 @@ impl MinecraftEngine {
         account: &AccountProfile,
         event_tx: Sender<ProcessEvent>,
     ) -> Result<u32, String> {
-        // 1. Pick Java Runtime
-        let java_runtime = self.resolve_java_runtime(instance, settings)?;
-        let _ = event_tx.send(ProcessEvent::LogLine(format!(
-            "[NUX] Using Java {} ({}) at {}",
-            java_runtime.version_string,
-            if java_runtime.is_64bit {
-                "64-bit"
-            } else {
-                "32-bit"
-            },
-            java_runtime.path.display()
-        )));
-
-        // 2. Resolve version details
+        // 1. Resolve version details
         let version_id = &instance.mc_version;
         let version_dir = self.minecraft_dir.join("versions").join(version_id);
         let version_json_path = version_dir.join(format!("{}.json", version_id));
@@ -57,6 +44,26 @@ impl MinecraftEngine {
             .map_err(|e| format!("Failed to read version JSON: {}", e))?;
         let pkg: VersionPackage = serde_json::from_str(&version_json_content)
             .map_err(|e| format!("Failed to parse version JSON: {}", e))?;
+
+        // 2. Pick a Java runtime matching the version's javaVersion
+        // requirement (e.g. Java 21 for 1.20.5+/1.21, Java 8 for legacy).
+        let required_java_major = pkg
+            .java_version
+            .as_ref()
+            .map(|req| req.major_version)
+            .unwrap_or_else(|| Self::required_java_major_for(version_id));
+        let java_runtime =
+            self.resolve_java_runtime(instance, settings, required_java_major)?;
+        let _ = event_tx.send(ProcessEvent::LogLine(format!(
+            "[NUX] Using Java {} ({}) at {}",
+            java_runtime.version_string,
+            if java_runtime.is_64bit {
+                "64-bit"
+            } else {
+                "32-bit"
+            },
+            java_runtime.path.display()
+        )));
 
         // 3. Resolve Classpath & Natives
         let mut classpath = Vec::new();
@@ -215,49 +222,84 @@ impl MinecraftEngine {
         &self,
         instance: &Instance,
         settings: &LauncherSettings,
+        required_major: u32,
     ) -> Result<JavaRuntime, String> {
-        if let Some(ref path) = instance.java_path {
-            if let Some(rt) = JavaRuntime::probe(path) {
-                return Ok(rt);
-            }
-        }
-        if let Some(ref path) = settings.java_path {
-            if let Some(rt) = JavaRuntime::probe(path) {
-                return Ok(rt);
+        for configured in [&instance.java_path, &settings.java_path] {
+            if let Some(path) = configured {
+                if let Some(rt) = JavaRuntime::probe(path) {
+                    if Self::is_java_compatible(rt.major_version, required_major) {
+                        return Ok(rt);
+                    }
+                    return Err(format!(
+                        "Configured Java {} at {} is not compatible with Minecraft {} (requires Java {}). Pick a different Java in Settings.",
+                        rt.major_version,
+                        path.display(),
+                        instance.mc_version,
+                        required_major
+                    ));
+                }
             }
         }
 
         let runtimes = discover_java_runtimes(None);
-        if runtimes.is_empty() {
-            return Err("No Java runtime found. Please install OpenJDK 17 or 21.".to_string());
+        Self::select_java_runtime(&runtimes, required_major).ok_or_else(|| {
+            format!(
+                "No compatible Java runtime found for Minecraft {} (requires Java {}). Please install OpenJDK {}.",
+                instance.mc_version, required_major, required_major
+            )
+        })
+    }
+
+    /// Legacy Minecraft (<= 1.16) needs Java 8 specifically; newer versions
+    /// need at least the required major version.
+    fn is_java_compatible(major_version: u32, required_major: u32) -> bool {
+        if required_major <= 8 {
+            major_version == 8
+        } else {
+            major_version >= required_major
         }
+    }
 
-        let v = &instance.mc_version;
-        let is_legacy = v.starts_with("1.7.")
-            || v.starts_with("1.8.")
-            || v.starts_with("1.12.")
-            || v.starts_with("1.16.")
-            || v.starts_with("b1.")
-            || v.starts_with("a1.")
-            || v.starts_with("c0.")
-            || v.starts_with("rd-");
-
-        if is_legacy {
-            if let Some(rt) = runtimes.iter().find(|r| r.major_version == 8 && r.is_64bit) {
-                return Ok(rt.clone());
-            }
-        } else if let Some(rt) = runtimes
+    /// Picks the smallest compatible major version, preferring 64-bit, so a
+    /// 1.21 instance gets Java 21 instead of Java 17 or an untested newer JDK.
+    fn select_java_runtime(
+        runtimes: &[JavaRuntime],
+        required_major: u32,
+    ) -> Option<JavaRuntime> {
+        runtimes
             .iter()
-            .find(|r| r.major_version >= 17 && r.is_64bit)
-        {
-            return Ok(rt.clone());
-        }
+            .filter(|rt| Self::is_java_compatible(rt.major_version, required_major))
+            .min_by_key(|rt| (!rt.is_64bit, rt.major_version))
+            .cloned()
+    }
 
-        if let Some(rt) = runtimes.iter().find(|r| r.is_64bit) {
-            return Ok(rt.clone());
+    /// Fallback requirement when the version JSON has no `javaVersion`.
+    fn required_java_major_for(mc_version: &str) -> u32 {
+        let parts: Vec<u32> = mc_version
+            .split('.')
+            .map(|part| {
+                part.chars()
+                    .take_while(|c| c.is_ascii_digit())
+                    .collect::<String>()
+                    .parse::<u32>()
+                    .unwrap_or(0)
+            })
+            .collect();
+        if parts.len() >= 2 && parts[0] == 1 {
+            let minor = parts[1];
+            let patch = parts.get(2).copied().unwrap_or(0);
+            if minor >= 21 || (minor == 20 && patch >= 5) {
+                return 21;
+            }
+            if minor >= 18 {
+                return 17;
+            }
+            if minor == 17 {
+                return 16;
+            }
+            return 8;
         }
-
-        Ok(runtimes[0].clone())
+        17
     }
 
     fn find_existing_fabric_version(&self, mc_version: &str) -> Option<PathBuf> {
@@ -386,5 +428,51 @@ mod tests {
         assert!(engine.find_existing_fabric_version("1.21").is_some());
 
         let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+#[cfg(test)]
+mod java_selection_tests {
+    use super::*;
+
+    fn runtime(major_version: u32, is_64bit: bool) -> JavaRuntime {
+        JavaRuntime {
+            path: PathBuf::from(format!("/usr/lib/jvm/java-{}/bin/java", major_version)),
+            version_string: major_version.to_string(),
+            major_version,
+            is_64bit,
+            is_compatible_1_20_1: major_version >= 17,
+        }
+    }
+
+    #[test]
+    fn minecraft_1_21_gets_java_21_not_17() {
+        let runtimes = vec![runtime(17, true), runtime(21, true), runtime(25, true)];
+        let picked = MinecraftEngine::select_java_runtime(&runtimes, 21).unwrap();
+        assert_eq!(picked.major_version, 21);
+    }
+
+    #[test]
+    fn no_compatible_java_returns_none() {
+        let runtimes = vec![runtime(17, true)];
+        assert!(MinecraftEngine::select_java_runtime(&runtimes, 21).is_none());
+    }
+
+    #[test]
+    fn legacy_requires_java_8_exactly() {
+        let runtimes = vec![runtime(21, true), runtime(8, true)];
+        let picked = MinecraftEngine::select_java_runtime(&runtimes, 8).unwrap();
+        assert_eq!(picked.major_version, 8);
+        assert!(MinecraftEngine::select_java_runtime(&[runtime(21, true)], 8).is_none());
+    }
+
+    #[test]
+    fn required_major_fallback_by_version() {
+        assert_eq!(MinecraftEngine::required_java_major_for("1.21.1"), 21);
+        assert_eq!(MinecraftEngine::required_java_major_for("1.20.6"), 21);
+        assert_eq!(MinecraftEngine::required_java_major_for("1.20.1"), 17);
+        assert_eq!(MinecraftEngine::required_java_major_for("1.17.1"), 16);
+        assert_eq!(MinecraftEngine::required_java_major_for("1.16.5"), 8);
+        assert_eq!(MinecraftEngine::required_java_major_for("1.8.9"), 8);
     }
 }
