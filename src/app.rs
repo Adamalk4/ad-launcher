@@ -1300,7 +1300,7 @@ impl MainWindow {
             if item.source == "CurseForge" {
                 if let Ok(mod_id) = item.id.parse::<u32>() {
                     let cf = CurseForgeClient::new(None);
-                    match cf.get_mod_download(mod_id).await {
+                    match cf.get_mod_download(mod_id, &version, &loader).await {
                         Ok((url, filename)) => {
                             let client = reqwest::Client::builder()
                                 .user_agent("AD-Launcher-Linux/1.0.0")
